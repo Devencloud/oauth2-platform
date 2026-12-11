@@ -1,257 +1,148 @@
 # OAuth2 Authorization Platform
 
-**A centralized authentication and authorization platform built with Java 21 and Spring Boot.**
+A centralized authentication platform built on **OAuth 2.1 / OpenID Connect** with Spring Authorization Server, an OAuth2-client API Gateway (BFF pattern), and a JWT-protected resource service. The focus is on what most JWT tutorials skip: **revoking stateless tokens, detecting stolen refresh tokens, and killing sessions across services instantly.**
 
-Implementing OAuth 2.0, OpenID Connect, secure token management, and distributed session revocation across a microservices architecture.
-
-[![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk&logoColor=white)](https://www.java.com/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![Spring Security](https://img.shields.io/badge/Spring%20Security-6.x-6DB33F?logo=springsecurity&logoColor=white)](https://spring.io/projects/spring-security)
-[![OAuth 2.0](https://img.shields.io/badge/OAuth-2.0-blue)](https://oauth.net/2/)
-[![OpenID Connect](https://img.shields.io/badge/OpenID-Connect-purple)](https://openid.net/)
-[![Redis](https://img.shields.io/badge/Redis-Session%20Management-DC382D?logo=redis&logoColor=white)](https://redis.io/)
-[![MySQL](https://img.shields.io/badge/MySQL-Database-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
-[![React](https://img.shields.io/badge/React-Frontend-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot)
+![Spring Security](https://img.shields.io/badge/Spring%20Security-7-6DB33F?logo=springsecurity)
+![Spring Authorization Server](https://img.shields.io/badge/Spring-Authorization%20Server-6DB33F?logo=spring)
+![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-4479A1?logo=mysql&logoColor=white)
+![React](https://img.shields.io/badge/React-Vite-61DAFB?logo=react)
 
 ---
 
-## Table of Contents
+## Highlights
 
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Technology Stack](#technology-stack)
-- [Authentication Flow](#authentication-flow)
-- [Security Features](#security-features)
-- [Demo Application — Bites](#demo-application--bites)
-- [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
-- [Service Endpoints](#service-endpoints)
-- [Security Demonstrations](#security-demonstrations)
+- **Authorization Code + PKCE** login through a dedicated Authorization Server
+- **BFF pattern**: the browser never sees a token; the gateway keeps tokens in a Redis-backed session
+- **Instant revocation of stateless JWTs** using a `sid` claim and a Redis check at the gateway
+- **Refresh token rotation with reuse detection**: a replayed refresh token kills the whole session (detected in ~80–100 ms locally)
+- **One revocation path, three triggers**: user logout, refresh-token replay, and the admin kill switch all go through the same `revokeSession`
+- **Admin kill switch**: disable a user and every session on every device dies immediately
+- **Login rate limiting** per email with Redis counters
+- **Real logout**: gateway session, tokens, and the Authorization Server's SSO session are all terminated
 
 ---
-
-## Overview
-
-This project implements a centralized **OAuth 2.0 Authorization Platform** using a microservices architecture.
-
-Instead of implementing authentication independently in every application, the platform provides a dedicated Authorization Server responsible for identity verification, token issuance, and session management.
-
-The architecture consists of three backend components:
-
-| Component | Responsibility |
-|:---|:---|
-| **Authorization Server** | Authentication, OAuth2 authorization, token issuance, refresh-token rotation, and session management. |
-| **API Gateway** | Request routing, access-token validation, session revocation checks, and token relay. |
-| **Resource Server** | Protected application resources and business logic. |
-
-A separate React-based food ordering application, **Bites**, acts as a demonstration client.
-
-The primary objective is to explore how authentication and session security can be implemented and managed across distributed backend services.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    A["React Frontend<br/>Bites Demo Application"]
-    B["API Gateway"]
-    C["Authorization Server"]
-    D["Resource Server"]
-    E[("MySQL")]
-    F[("Redis")]
+flowchart LR
+    B["Browser<br/>React demo app :5173"]
+    G["API Gateway :8081<br/>OAuth2 Client / BFF"]
+    A["Authorization Server :9000<br/>Spring Authorization Server"]
+    R["Resource Service :8080<br/>OAuth2 Resource Server"]
+    RD[("Redis<br/>sessions, revoked sids,<br/>used refresh tokens,<br/>login counters")]
+    M1[("MySQL<br/>oauth_auth_db")]
+    M2[("MySQL<br/>oauth_orders_db")]
 
-    A -->|"Login / Application Requests"| B
-    B <-->|"OAuth2 Authorization Flow"| C
-    B -->|"Authenticated Requests<br/>Token Relay"| D
-
-    C <--> E
-    C <--> F
-    B <--> F
-    D <--> E
+    B -- "session cookie + CSRF" --> G
+    G -- "Auth Code + PKCE,<br/>token refresh" --> A
+    G -- "TokenRelay<br/>(Bearer JWT)" --> R
+    R -- "JWKS" --> A
+    G --- RD
+    A --- RD
+    A --- M1
+    R --- M2
 ```
 
-### Core Components
-
-**1. Authorization Server**
-
-Responsible for centralized authentication and authorization.
-
-- User authentication.
-- OAuth 2.0 Authorization Code flow with PKCE.
-- OpenID Connect integration.
-- Access-token and refresh-token issuance.
-- Refresh-token rotation and reuse detection.
-- User session management.
-- Session revocation.
-- SSO logout.
-
-**2. API Gateway**
-
-Acts as the entry point for frontend requests.
-
-- Routes requests to backend services.
-- Validates incoming access tokens.
-- Checks Redis for revoked sessions.
-- Relays authenticated requests to the Resource Server.
-- Handles gateway session cleanup during logout.
-
-**3. Resource Server**
-
-Contains the application's business logic.
-
-- Restaurant and menu operations.
-- Cart management.
-- Order placement.
-- Order history.
-- Protected application endpoints.
+| Service | Port | Role |
+|---|---|---|
+| `auth-server` | 9000 | Issues tokens (RS256 JWT), login and sign-up pages, refresh rotation, revocation, admin page |
+| `gateway` | 8081 | OAuth2 client, holds tokens in the session, relays them to APIs, blocks revoked sessions |
+| `resource-service` | 8080 | Business APIs, validates JWTs via the auth server's JWKS |
+| `bites-frontend` | 5173 | React demo client (no token handling at all) |
 
 ---
 
-## Technology Stack
+## How It Works
 
-| Category | Technologies |
-|:---|:---|
-| Language | Java 21 |
-| Backend Framework | Spring Boot |
-| Security | Spring Security |
-| Authorization Protocol | OAuth 2.0 |
-| Identity Protocol | OpenID Connect |
-| Authorization Flow | Authorization Code + PKCE |
-| API Gateway | Spring Cloud Gateway |
-| Access Tokens | JWT (RS256) |
-| Session Management | Redis |
-| Database | MySQL |
-| Token Hashing | SHA-256 |
-| Frontend | React, JavaScript, Vite |
-| Build Tool | Maven |
+### Login (Authorization Code + PKCE)
 
----
+1. The user clicks **Sign in** in the React app.
+2. The gateway starts the authorization flow with a PKCE challenge and redirects to the Authorization Server.
+3. The user logs in on the Authorization Server's own page, so credentials never touch the gateway or the frontend.
+4. The gateway exchanges the code (with the PKCE verifier) for access, refresh, and ID tokens.
+5. The tokens are stored in the gateway's Redis-backed session. The browser only gets a session cookie.
+6. API calls go through the gateway, which attaches the access token (`TokenRelay`) before forwarding.
 
-## Authentication Flow
+### Revoking Stateless JWTs
 
-The platform uses the **OAuth 2.0 Authorization Code Flow with PKCE**.
+A JWT is valid until it expires, so deleting it somewhere doesn't stop it. Here, every access token carries a `sid` claim (the authorization's id).
 
-The frontend does not directly manage access tokens or refresh tokens. Authentication and token handling are performed through the backend architecture.
+- Revoking a session writes `auth:revoked_sid:<sid>` to Redis, with a TTL slightly longer than the access-token lifetime.
+- The gateway checks that key on every request. If present, it invalidates the session and returns `401`.
+- The authorization row is deleted, so its refresh token is dead too.
+- The user's login session on the Authorization Server is ended, so there is no silent re-login: the password page appears again.
 
-### High-Level Flow
+This is a per-session check rather than a per-token JTI blacklist, so one key revokes every token the session ever issued.
 
-1. The user initiates login from the frontend.
-2. The request reaches the API Gateway.
-3. The Gateway initiates the OAuth2 authorization flow.
-4. The user is redirected to the Authorization Server.
-5. The Authorization Server authenticates the user.
-6. The authorization flow completes and tokens are issued.
-7. An authenticated session is established.
-8. Subsequent frontend requests include the session cookie.
-9. The Gateway validates the access token and checks session revocation.
-10. Authenticated requests are forwarded to the Resource Server.
+### Refresh Token Rotation and Reuse Detection
 
-### Token Management
+- Every refresh issues a **new** refresh token. The old one is recorded in Redis as `auth:used_rt:<sha256 of the token>` → `sid`.
+- If a consumed refresh token is ever presented again, it means two parties hold it (the user and an attacker). The Authorization Server can't tell which is which, so it **revokes the whole session**.
+- Only hashes of consumed tokens are kept, never the tokens themselves.
 
-| Token | Purpose |
-|:---|:---|
-| **Access Token** | Short-lived JWT used to access protected resources. |
-| **Refresh Token** | Used to obtain a new access token. |
-| **ID Token** | Provides identity information through OpenID Connect. |
+### One Revocation Path
 
-**Token security mechanisms:**
+```text
+User logout          ─┐
+Refresh token replay ─┼──►  revokeSession(sid)  ──►  revoked sid in Redis
+Admin kill switch    ─┘                              authorization deleted
+                                                     login session ended
+```
 
-- RS256 signing for JWT access tokens.
-- Refresh-token rotation.
-- SHA-256 hashing for refresh-token storage and reuse tracking.
-- Detection of previously consumed refresh tokens.
+### Kill Switch
 
----
+From the admin page (`/admin/users` on the auth server), an admin can disable a user. This:
 
-## Security Features
+1. Sets the account to disabled, which blocks new logins.
+2. Finds every active authorization of that user and calls `revokeSession` on each, ending sessions on all devices.
 
-The platform implements multiple security mechanisms to protect authentication flows, tokens, and user sessions.
+Admin accounts cannot be disabled, so the admin can't lock themselves out.
 
-### 1. Authorization Code Flow with PKCE
+### Login Rate Limiting
 
-Implements the OAuth2 Authorization Code flow with PKCE to secure the authorization process.
+| Rule | Value |
+|---|---|
+| Failed attempts allowed | 5 per email |
+| Lockout | 5 minutes, fixed (attempts during lockout don't extend it) |
+| Storage | Redis counter `auth:login_fail:<email>` with TTL |
+| Reset | A successful login clears the counter |
 
-### 2. JWT Access Token Validation
+Unknown emails count the same as wrong passwords, so the limiter doesn't reveal which accounts exist.
 
-The API Gateway validates incoming access tokens before forwarding protected requests.
+### Logout
 
-- JWT signature validation.
-- Token expiration validation.
-- Session revocation checks.
-
-### 3. Refresh Token Rotation
-
-Every successful refresh operation replaces the previously issued refresh token.
-
-The old token cannot be used for normal renewal again.
-
-### 4. Refresh Token Reuse Detection
-
-Detects attempts to reuse previously consumed refresh tokens, helping identify potential token compromise.
-
-Refresh-token values are tracked using SHA-256 hashes rather than storing consumed tokens as plaintext.
-
-### 5. Distributed Session Revocation
-
-Access tokens contain a session identifier (`sid`).
-
-The Gateway checks Redis for the revocation status of the associated session.
-
-This enables session invalidation without waiting for the access token to expire.
-
-### 6. Centralized Logout
-
-Logout terminates the authenticated session across the platform.
-
-The implementation handles:
-
-- Gateway session cleanup.
-- Token and session invalidation.
-- Authorization Server SSO session termination.
-
-### 7. Login Rate Limiting
-
-Implements per-email login rate limiting using Redis.
-
-| Rule | Configuration |
-|:---|:---|
-| Maximum failed attempts | 5 |
-| Time window | 5 minutes |
-| Further attempts | Temporarily blocked |
-| Successful login | Resets failed-attempt counter |
-
-### 8. Administrative Account Disablement
-
-Administrators can disable user accounts.
-
-The implementation supports revoking the user's active sessions, preventing existing sessions from continuing to access protected resources.
-
-### 9. Stolen Refresh Token Demonstration
-
-Includes a demo-only endpoint:
-
-`GET /demo/stolen-refresh-token`
-
-It simulates access to a stolen refresh token and demonstrates refresh-token reuse detection.
-
-> **Note:** This endpoint is restricted to localhost requests and is intended exclusively for local security demonstrations. It must not be exposed in production.
+The React app posts to the gateway's `/logout` (with the CSRF token). The gateway clears its session and redirects to the Authorization Server's OIDC logout endpoint, which revokes the session (`sid`) and ends the SSO login session before redirecting back to the app.
 
 ---
 
-## Demo Application — Bites
+## Demo Application: Bites
 
-**Bites** is a separate food ordering application used to demonstrate how a client application integrates with the OAuth2 Authorization Platform.
+**Bites** is a small Zomato-style food ordering app that exists only to exercise the platform.
 
-It provides a practical environment for testing authentication, protected API access, session management, and logout.
+- Guests can browse restaurants and menus (public endpoints).
+- The cart lives in the browser's `localStorage`, so it survives the login redirect.
+- Placing an order and viewing order history require login.
+- The server prices every order from its own catalog. The client sends only item ids and quantities.
 
-**Application features:**
+| Endpoint (via gateway) | Access |
+|---|---|
+| `GET /api/restaurants` | Public |
+| `GET /api/restaurants/{id}/menu` | Public |
+| `POST /api/orders` | Login required |
+| `GET /api/orders` | Login required |
+| `GET /gw/me` | Login required (returns claims, never raw tokens) |
 
-- Restaurant listing and menu viewing.
-- Cart management.
-- Order placement.
-- Order history.
-- Authentication-protected operations.
+---
 
-The React frontend communicates with the backend through the API Gateway.
+## Security Demo Endpoint
+
+`GET /demo/stolen-refresh-token` on the auth server returns the newest session's refresh token, to simulate token theft and trigger reuse detection.
+
+> **Warning:** This endpoint is for local demonstrations only. It answers only requests from localhost and must never be deployed.
 
 ---
 
@@ -259,124 +150,112 @@ The React frontend communicates with the backend through the API Gateway.
 
 ```text
 oauth2-platform/
-│
-├── auth-server/
-│   └── OAuth2 Authorization Server
-│
-├── gateway/
-│   └── API Gateway
-│
-├── resource-service/
-│   └── Protected Resources & Business Logic
-│
-├── bites-frontend/
-│   └── React Demonstration Application
-│
-└── pom.xml
+├── auth-server/        Spring Authorization Server, login, sign-up, admin, revocation
+├── gateway/            Spring Cloud Gateway as OAuth2 client (BFF)
+├── resource-service/   Restaurants and orders API (OAuth2 Resource Server)
+├── bites-frontend/     React + Vite demo client
+└── pom.xml             Maven parent
 ```
 
 ---
 
-## Getting Started
+## Running Locally
 
 ### Prerequisites
 
-Make sure the following are installed:
-
 - Java 21
-- Maven
 - Node.js and npm
 - MySQL
-- Redis
+- Redis (a Docker container is the easiest)
 
-### 1. Clone the Repository
+### 1. Databases
+
+Create the two databases. The entity tables are created automatically.
+
+```sql
+CREATE DATABASE oauth_auth_db;
+CREATE DATABASE oauth_orders_db;
+```
+
+### 2. Redis
 
 ```bash
-git clone https://github.com/Devencloud/oauth2-platform.git
-
-cd oauth2-platform
+docker run -d --name oauth-redis -p 6379:6379 redis redis-server --requirepass <your-redis-password>
 ```
 
-### 2. Configure the Backend
+### 3. Signing Key
 
-Configure the required database, Redis, security, and service settings in the respective `application.properties` files.
-
-```text
-auth-server/src/main/resources/application.properties
-
-gateway/src/main/resources/application.properties
-
-resource-service/src/main/resources/application.properties
-```
-
-Ensure MySQL and Redis are running before starting the services.
-
-### 3. Start the Backend Services
-
-Run each service in a separate terminal from the project root.
-
-**Authorization Server**
+The auth server signs tokens with an RSA key from a PKCS12 keystore. Generate one inside `auth-server/` (the `keys/` folder is gitignored):
 
 ```bash
-mvn -pl auth-server spring-boot:run
+cd auth-server
+mkdir keys
+keytool -genkeypair -alias auth-signing -keyalg RSA -keysize 2048 -storetype PKCS12 -keystore keys/signing.p12 -validity 3650 -dname "CN=auth-server"
 ```
 
-**API Gateway**
+The alias must be `auth-signing`, since that is the alias `JwkConfig` reads. Use the same password for `SIGNING_KEYSTORE_PASSWORD` below.
+
+### 4. Environment Files
+
+Each service reads secrets from a `.env` file in its own folder.
+
+`auth-server/.env`
+```dotenv
+DB_PASSWORD=
+REDIS_PASSWORD=
+ADMIN_PASSWORD=
+GATEWAY_CLIENT_SECRET=
+SIGNING_KEYSTORE_PATH=file:keys/signing.p12
+SIGNING_KEYSTORE_PASSWORD=
+```
+
+`gateway/.env`
+```dotenv
+REDIS_PASSWORD=
+GATEWAY_CLIENT_SECRET=
+```
+
+`resource-service/.env`
+```dotenv
+DB_PASSWORD=
+```
+
+`GATEWAY_CLIENT_SECRET` must be the same in the auth server and the gateway.
+
+### 5. Start the Services
+
+Start them in this order, each in its own terminal. The gateway and resource service read the auth server's discovery document at startup.
 
 ```bash
-mvn -pl gateway spring-boot:run
+cd auth-server && ./mvnw spring-boot:run
+cd gateway && ./mvnw spring-boot:run
+cd resource-service && ./mvnw spring-boot:run
 ```
-
-**Resource Server**
-
-```bash
-mvn -pl resource-service spring-boot:run
-```
-
-### 4. Start the Frontend
 
 ```bash
 cd bites-frontend
-
 npm install
-
 npm run dev
 ```
 
-### 5. Access the Application
+Open **http://localhost:5173**.
 
-Open the frontend:
+An admin account is created at startup using `ADMIN_PASSWORD`. The admin page is at **http://127.0.0.1:9000/admin/users**. New users can sign up from the login page.
 
-**http://localhost:5173**
-
----
-
-## Service Endpoints
-
-| Service | Local URL |
-|:---|:---|
-| Frontend | `http://localhost:5173` |
-| API Gateway | `http://localhost:8081` |
-| Resource Server | `http://localhost:8080` |
-| Authorization Server | `http://localhost:9000` |
+> **Note:** The issuer is `http://127.0.0.1:9000`. Use `127.0.0.1`, not `localhost`, for the auth server, or the cookies and the token issuer won't match.
 
 ---
 
-## Security Demonstrations
+## Tech Stack
 
-The following scenarios can be demonstrated using the application:
-
-| Scenario | Expected Behaviour |
-|:---|:---|
-| OAuth2 Login | User authenticates through the Authorization Server. |
-| PKCE | Authorization flow uses PKCE. |
-| Refresh Token Rotation | Refresh token is replaced after successful renewal. |
-| Refresh Token Reuse | Previously consumed refresh token is detected. |
-| Session Revocation | Revoked sessions cannot access protected resources. |
-| Centralized Logout | Authenticated session is terminated. |
-| Login Rate Limiting | Repeated failed login attempts are temporarily blocked. |
-| Account Disablement | User's active sessions can be revoked. |
-
----
-
-**Built with Java 21 · Spring Boot · Spring Security · Redis · MySQL · React**
+| Area | Technology |
+|---|---|
+| Language | Java 21 |
+| Framework | Spring Boot 4.2, Spring Security 7 |
+| Authorization Server | Spring Authorization Server (OAuth 2.1, OIDC) |
+| Gateway | Spring Cloud Gateway (reactive), OAuth2 Client, TokenRelay |
+| Resource Server | Spring OAuth2 Resource Server (JWT, JWKS) |
+| Tokens | RS256 JWT, PKCS12 keystore |
+| State | Redis (sessions, revocation, reuse detection, rate limiting) |
+| Database | MySQL (users, OAuth2 clients and authorizations, orders) |
+| Frontend | React, Vite |
