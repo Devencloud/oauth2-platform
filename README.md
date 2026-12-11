@@ -17,7 +17,7 @@ A centralized authentication platform built on **OAuth 2.1 / OpenID Connect** wi
 - **Authorization Code + PKCE** login through a dedicated Authorization Server
 - **BFF pattern**: the browser never sees a token; the gateway keeps tokens in a Redis-backed session
 - **Instant revocation of stateless JWTs** using a `sid` claim and a Redis check at the gateway
-- **Refresh token rotation with reuse detection**: a replayed refresh token kills the whole session (detected in ~80–100 ms locally)
+- **Refresh token rotation with reuse detection**: a replayed refresh token kills the whole session (detected in ~60–80 ms locally)
 - **One revocation path, three triggers**: user logout, refresh-token replay, and the admin kill switch all go through the same `revokeSession`
 - **Admin kill switch**: disable a user and every session on every device dies immediately
 - **Login rate limiting** per email with Redis counters
