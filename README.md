@@ -170,12 +170,13 @@ oauth2-platform/
 
 ### 1. Databases
 
-Create the two databases. The entity tables are created automatically.
+Create the two databases. The entity tables (users, orders) are created automatically.
 
 ```sql
 CREATE DATABASE oauth_auth_db;
 CREATE DATABASE oauth_orders_db;
 ```
+The tables `oauth2_registered_client` and `oauth2_authorization` are not created automatically. Create them in `oauth_auth_db` by running Spring Authorization Server's schema scripts (`oauth2-registered-client-schema.sql` and `oauth2-authorization-schema.sql`), which are included in the `spring-security-oauth2-authorization-server` jar.
 
 ### 2. Redis
 
