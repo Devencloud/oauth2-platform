@@ -241,7 +241,7 @@ npm run dev
 
 Open **http://localhost:5173**.
 
-An admin account is created at startup using `ADMIN_PASSWORD`. The admin page is at **http://127.0.0.1:9000/admin/users**. New users can sign up from the login page.
+An admin account (`jason@gmail.com`) is created at startup using `ADMIN_PASSWORD`. The admin page is at http://127.0.0.1:9000/admin/users. New users can sign up from the login page.
 
 > **Note:** The issuer is `http://127.0.0.1:9000`. Use `127.0.0.1`, not `localhost`, for the auth server, or the cookies and the token issuer won't match.
 
