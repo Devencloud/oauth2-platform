@@ -39,9 +39,10 @@ public class SecurityConfig {
     }
 
     // Chain 2: everything else: login, register, admin pages
-    @Bean
+        @Bean
     @Order(2)
-    public SecurityFilterChain loginChain(HttpSecurity http, LoginRateLimiter loginRateLimiter) throws Exception {
+    public SecurityFilterChain loginChain(HttpSecurity http, LoginRateLimiter loginRateLimiter,
+            com.dev.auth_server.security.RoleBasedLoginSuccessHandler successHandler) throws Exception {
         http
             // brute-force protection: blocked emails are stopped before the password check
             .addFilterBefore(new LoginRateLimitFilter(loginRateLimiter), UsernamePasswordAuthenticationFilter.class)
@@ -52,7 +53,8 @@ public class SecurityConfig {
                     .anyRequest().authenticated())
             .formLogin(form -> form
                     .loginPage("/login")          // our page instead of Spring's default
-                    .usernameParameter("email")   
+                    .usernameParameter("email")
+                    .successHandler(successHandler)
                     .permitAll());
 
         return http.build();

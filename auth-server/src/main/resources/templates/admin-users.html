@@ -15,8 +15,9 @@
             width: 100%; max-width: 720px; padding: 36px;
             background: #0c0c0c; border: 1px solid #2a2a2a; border-radius: 20px;
         }
+        .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
         .eyebrow { color: #c9a46a; font-size: 12px; letter-spacing: 3px; text-transform: uppercase; margin-bottom: 10px; }
-        h1 { font-size: 28px; font-weight: 700; margin-bottom: 24px; }
+        h1 { font-size: 28px; font-weight: 700; }
         .msg { padding: 12px 14px; border-radius: 10px; font-size: 14px; margin-bottom: 20px;
                background: #12202a; border: 1px solid #23415a; color: #a3c8f0; }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -35,8 +36,15 @@
 </head>
 <body>
 <div class="card">
-    <p class="eyebrow">Admin</p>
-    <h1>Users</h1>
+    <div class="header">
+        <div>
+            <p class="eyebrow">Admin</p>
+            <h1>Users</h1>
+        </div>
+        <form th:action="@{/logout}" method="post">
+            <button type="submit">Log out</button>
+        </form>
+    </div>
 
     <div class="msg" th:if="${message}" th:text="${message}"></div>
 
